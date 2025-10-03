@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
    Box,
    Typography,
@@ -18,37 +18,71 @@ import {
    TableHead,
    TableRow,
    Chip,
+   CircularProgress,
+   Alert,
+   Snackbar,
 } from "@mui/material";
 import { Assessment, TrendingUp, Restaurant, People, AttachMoney } from "@mui/icons-material";
+import { reportsAPI, SalesData, TopItem, PerformanceMetric, RecentOrder } from "../../services/reportsAPI";
 
 const ReportsPage: React.FC = () => {
    const [reportPeriod, setReportPeriod] = useState("today");
+   const [loading, setLoading] = useState(true);
+   const [salesData, setSalesData] = useState<SalesData | null>(null);
+   const [topItems, setTopItems] = useState<TopItem[]>([]);
+   const [performanceData, setPerformanceData] = useState<PerformanceMetric[]>([]);
+   const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
+   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: "success" | "error" }>({
+      open: false,
+      message: "",
+      severity: "success",
+   });
 
-   // Mock data para demonstração
-   const salesData = {
-      totalRevenue: 12450.8,
-      totalOrders: 145,
-      averageTicket: 85.9,
-      topItems: [
-         { name: "Pizza Margherita", quantity: 25, revenue: 625.0 },
-         { name: "Hambúrguer Gourmet", quantity: 18, revenue: 540.0 },
-         { name: "Salmão Grelhado", quantity: 12, revenue: 480.0 },
-      ],
-   };
+   const loadReportsData = useCallback(async () => {
+      try {
+         setLoading(true);
+         const [sales, items, performance, orders] = await Promise.all([
+            reportsAPI.getSales(reportPeriod),
+            reportsAPI.getTopItems(reportPeriod, 3),
+            reportsAPI.getPerformanceMetrics(reportPeriod),
+            reportsAPI.getRecentOrders(reportPeriod, 10),
+         ]);
 
-   const performanceData = [
-      { metric: "Tempo Médio de Preparo", value: "18 min", trend: "down", color: "success" },
-      { metric: "Taxa de Satisfação", value: "94%", trend: "up", color: "success" },
-      { metric: "Pedidos Cancelados", value: "3%", trend: "down", color: "success" },
-      { metric: "Mesa Ocupação", value: "78%", trend: "up", color: "success" },
-   ];
+         setSalesData(sales);
+         setTopItems(items);
+         setPerformanceData(performance);
+         setRecentOrders(orders);
+      } catch (error: any) {
+         console.error("Error loading reports data:", error);
+         setSnackbar({
+            open: true,
+            message: error.response?.data?.error || "Erro ao carregar relatórios",
+            severity: "error",
+         });
+      } finally {
+         setLoading(false);
+      }
+   }, [reportPeriod]);
 
-   const recentOrders = [
-      { id: "001", table: "Mesa 5", items: 3, total: 125.5, status: "completed", time: "14:30" },
-      { id: "002", table: "Mesa 2", items: 2, total: 89.9, status: "completed", time: "14:15" },
-      { id: "003", table: "Mesa 8", items: 4, total: 198.7, status: "completed", time: "14:00" },
-      { id: "004", table: "Mesa 1", items: 1, total: 45.0, status: "cancelled", time: "13:45" },
-   ];
+   useEffect(() => {
+      loadReportsData();
+   }, [loadReportsData]);
+
+   if (loading) {
+      return (
+         <Box display="flex" justifyContent="center" alignItems="center" minHeight="400px">
+            <CircularProgress />
+         </Box>
+      );
+   }
+
+   if (!salesData) {
+      return (
+         <Box>
+            <Alert severity="error">Erro ao carregar dados dos relatórios</Alert>
+         </Box>
+      );
+   }
 
    return (
       <Box>
@@ -141,7 +175,7 @@ const ReportsPage: React.FC = () => {
                      <Box display="flex" alignItems="center" justifyContent="space-between">
                         <Box>
                            <Typography variant="h4" color="warning.main" fontWeight="bold">
-                              67
+                              {salesData.customersServed}
                            </Typography>
                            <Typography variant="body2" color="text.secondary">
                               Clientes Atendidos
@@ -163,21 +197,27 @@ const ReportsPage: React.FC = () => {
                         🏆 Itens Mais Vendidos
                      </Typography>
 
-                     {salesData.topItems.map((item, index) => (
-                        <Box key={index} display="flex" justifyContent="space-between" alignItems="center" py={1}>
-                           <Box>
-                              <Typography variant="subtitle2" fontWeight="medium">
-                                 {item.name}
-                              </Typography>
-                              <Typography variant="caption" color="text.secondary">
-                                 {item.quantity} unidades
+                     {topItems.length > 0 ? (
+                        topItems.map((item, index) => (
+                           <Box key={index} display="flex" justifyContent="space-between" alignItems="center" py={1}>
+                              <Box>
+                                 <Typography variant="subtitle2" fontWeight="medium">
+                                    {item.name}
+                                 </Typography>
+                                 <Typography variant="caption" color="text.secondary">
+                                    {item.quantity} unidades
+                                 </Typography>
+                              </Box>
+                              <Typography variant="subtitle1" fontWeight="bold" color="primary">
+                                 R$ {item.revenue.toFixed(2)}
                               </Typography>
                            </Box>
-                           <Typography variant="subtitle1" fontWeight="bold" color="primary">
-                              R$ {item.revenue.toFixed(2)}
-                           </Typography>
-                        </Box>
-                     ))}
+                        ))
+                     ) : (
+                        <Typography variant="body2" color="text.secondary" py={2}>
+                           Nenhum item vendido neste período
+                        </Typography>
+                     )}
                   </CardContent>
                </Card>
             </Grid>
@@ -230,22 +270,44 @@ const ReportsPage: React.FC = () => {
                               </TableRow>
                            </TableHead>
                            <TableBody>
-                              {recentOrders.map((order) => (
-                                 <TableRow key={order.id}>
-                                    <TableCell>#{order.id}</TableCell>
-                                    <TableCell>{order.table}</TableCell>
-                                    <TableCell>{order.items}</TableCell>
-                                    <TableCell>R$ {order.total.toFixed(2)}</TableCell>
-                                    <TableCell>
-                                       <Chip
-                                          label={order.status === "completed" ? "Concluído" : "Cancelado"}
-                                          color={order.status === "completed" ? "success" : "error"}
-                                          size="small"
-                                       />
+                              {recentOrders.length > 0 ? (
+                                 recentOrders.map((order) => (
+                                    <TableRow key={order.id}>
+                                       <TableCell>#{order.id}</TableCell>
+                                       <TableCell>{order.table}</TableCell>
+                                       <TableCell>{order.items}</TableCell>
+                                       <TableCell>R$ {order.total.toFixed(2)}</TableCell>
+                                       <TableCell>
+                                          <Chip
+                                             label={
+                                                order.status === "servido" || order.status === "pronto"
+                                                   ? "Concluído"
+                                                   : order.status === "cancelado"
+                                                   ? "Cancelado"
+                                                   : order.status
+                                             }
+                                             color={
+                                                order.status === "servido" || order.status === "pronto"
+                                                   ? "success"
+                                                   : order.status === "cancelado"
+                                                   ? "error"
+                                                   : "default"
+                                             }
+                                             size="small"
+                                          />
+                                       </TableCell>
+                                       <TableCell>{order.time}</TableCell>
+                                    </TableRow>
+                                 ))
+                              ) : (
+                                 <TableRow>
+                                    <TableCell colSpan={6} align="center">
+                                       <Typography variant="body2" color="text.secondary" py={2}>
+                                          Nenhum pedido neste período
+                                       </Typography>
                                     </TableCell>
-                                    <TableCell>{order.time}</TableCell>
                                  </TableRow>
-                              ))}
+                              )}
                            </TableBody>
                         </Table>
                      </TableContainer>
@@ -253,6 +315,17 @@ const ReportsPage: React.FC = () => {
                </Card>
             </Grid>
          </Grid>
+
+         <Snackbar
+            open={snackbar.open}
+            autoHideDuration={6000}
+            onClose={() => setSnackbar({ ...snackbar, open: false })}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+         >
+            <Alert severity={snackbar.severity} onClose={() => setSnackbar({ ...snackbar, open: false })}>
+               {snackbar.message}
+            </Alert>
+         </Snackbar>
       </Box>
    );
 };

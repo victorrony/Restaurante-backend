@@ -1,18 +1,50 @@
 import React, { useState } from "react";
-import { Box, TextField, Button, Typography, Alert, CircularProgress, Container, Paper } from "@mui/material";
-import { useDispatch, useSelector } from "react-redux";
-import { RootState } from "../../store/store";
-import { login } from "../../store/slices/authSlice";
+import { Box, TextField, Button, Typography, Alert, CircularProgress, Container, Paper, Link } from "@mui/material";
+import { useLocation, Navigate } from "react-router-dom";
+import { useAuth } from "../../contexts/AuthContext";
 
 const LoginPage: React.FC = () => {
    const [email, setEmail] = useState("");
    const [password, setPassword] = useState("");
-   const dispatch = useDispatch();
-   const { loading, error } = useSelector((state: RootState) => state.auth);
+   const [isSubmitting, setIsSubmitting] = useState(false);
+   const [loginError, setLoginError] = useState<string | null>(null);
+
+   const { login, isAuthenticated, loading } = useAuth();
+   const location = useLocation();
+
+   // Redirect if already authenticated
+   if (isAuthenticated) {
+      const from = (location.state as any)?.from?.pathname || "/dashboard";
+      return <Navigate to={from} replace />;
+   }
 
    const handleSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
-      dispatch(login({ email, password }) as any);
+
+      if (!email || !password) {
+         setLoginError("Por favor, preencha todos os campos");
+         return;
+      }
+
+      setIsSubmitting(true);
+      setLoginError(null);
+
+      // Safety timeout to ensure loading never gets stuck
+      const timeoutId = setTimeout(() => {
+         setIsSubmitting(false);
+         setLoginError("Timeout na requisição. Tente novamente.");
+      }, 30000); // 30 seconds timeout
+
+      try {
+         await login({ email, password });
+         // Success - AuthContext will handle redirect
+         clearTimeout(timeoutId);
+      } catch (error: any) {
+         clearTimeout(timeoutId);
+         setLoginError(error.message || "Erro ao fazer login. Verifique suas credenciais.");
+      } finally {
+         setIsSubmitting(false);
+      }
    };
 
    return (
@@ -44,9 +76,9 @@ const LoginPage: React.FC = () => {
                   </Typography>
                </Box>
 
-               {error && (
+               {loginError && (
                   <Alert severity="error" sx={{ mb: 3 }}>
-                     {error}
+                     {loginError}
                   </Alert>
                )}
 
@@ -80,10 +112,10 @@ const LoginPage: React.FC = () => {
                      fullWidth
                      variant="contained"
                      size="large"
-                     disabled={loading}
+                     disabled={isSubmitting || loading}
                      sx={{ mt: 3, mb: 2, py: 1.5 }}
                   >
-                     {loading ? <CircularProgress size={24} /> : "Entrar"}
+                     {(isSubmitting || loading) ? <CircularProgress size={24} /> : "Entrar"}
                   </Button>
                </form>
 

@@ -1,6 +1,5 @@
 import React, { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
-import { useSelector, useDispatch } from "react-redux";
 
 // Components
 import Layout from "./components/Layout/Layout";
@@ -14,55 +13,170 @@ import InventoryPage from "./pages/Inventory/InventoryPage";
 import ReportsPage from "./pages/Reports/ReportsPage";
 import UsersPage from "./pages/Users/UsersPage";
 import FeedbackPage from "./pages/Feedback/FeedbackPage";
+import RoleBasedSettings from "./pages/Settings";
+import CloseAccountPage from "./pages/CloseAccount/CloseAccountPage";
 
-// Types
-import { RootState, AppDispatch } from "./store/store";
-import { getCurrentUser } from "./store/slices/authSlice";
-import ConfigPage from "./pages/Settings/Settings";
+// Auth Components
+import { AuthProvider } from "./contexts/AuthContext";
+import PrivateRoute from "./components/PrivateRoute/PrivateRoute";
+import SessionTimeoutWarning from "./components/SessionManager/SessionTimeoutWarning";
 
 const App: React.FC = () => {
-   const dispatch = useDispatch<AppDispatch>();
-   const { isAuthenticated, user, token } = useSelector((state: RootState) => state.auth);
-
+   // Auto-logout listener for failed token refresh
    useEffect(() => {
-      if (token && !user) {
-         dispatch(getCurrentUser());
-      }
-   }, [token, user, dispatch]);
+      const handleAutoLogout = (event: CustomEvent) => {
+         console.log("Auto logout triggered:", event.detail.reason);
+         // The AuthContext will handle the actual logout
+      };
 
-   if (!isAuthenticated) {
-      return <LoginPage />;
-   }
+      window.addEventListener("auth-logout", handleAutoLogout as EventListener);
+
+      return () => {
+         window.removeEventListener("auth-logout", handleAutoLogout as EventListener);
+      };
+   }, []);
 
    return (
-      <Layout>
+      <AuthProvider>
+         <SessionTimeoutWarning />
          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/menu" element={<MenuPage />} />
-            <Route path="/orders" element={<OrdersPage />} />
-            <Route path="/tables" element={<TablesPage />} />
-            <Route path="/reservations" element={<ReservationsPage />} />
+            {/* Public routes */}
+            <Route path="/login" element={<LoginPage />} />
 
-            {/* Rotas específicas por perfil */}
-            {(user?.role === "ADMIN" || user?.role === "COZINHEIRA") && (
-               <Route path="/inventory" element={<InventoryPage />} />
-            )}
+            {/* Protected routes */}
+            <Route
+               path="/"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <Dashboard />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/dashboard"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <Dashboard />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/menu"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <MenuPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/orders"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <OrdersPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/tables"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <TablesPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/reservations"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <ReservationsPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
 
-            {user?.role === "ADMIN" && (
-               <>
-                  <Route path="/reports" element={<ReportsPage />} />
-                  <Route path="/users" element={<UsersPage />} />
-               </>
-            )}
+            {/* Admin and Cook only routes */}
+            <Route
+               path="/inventory"
+               element={
+                  <PrivateRoute requiredRoles={["ADMIN", "COZINHEIRA"]}>
+                     <Layout>
+                        <InventoryPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
 
-            <Route path="/feedback" element={<FeedbackPage />} />
-            <Route path="/settings" element={<ConfigPage />} />
+            {/* Admin only routes */}
+            <Route
+               path="/reports"
+               element={
+                  <PrivateRoute requiredRoles={["ADMIN"]}>
+                     <Layout>
+                        <ReportsPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/users"
+               element={
+                  <PrivateRoute requiredRoles={["ADMIN"]}>
+                     <Layout>
+                        <UsersPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
 
-            {/* Redirect para dashboard */}
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            {/* Admin and Receptionist only routes */}
+            <Route
+               path="/recepcao/contas"
+               element={
+                  <PrivateRoute requiredRoles={["ADMIN", "RECEPCIONISTA"]}>
+                     <Layout>
+                        <CloseAccountPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+
+            {/* General protected routes */}
+            <Route
+               path="/feedback"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <FeedbackPage />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+            <Route
+               path="/settings"
+               element={
+                  <PrivateRoute>
+                     <Layout>
+                        <RoleBasedSettings />
+                     </Layout>
+                  </PrivateRoute>
+               }
+            />
+
+            {/* Redirect to dashboard for authenticated users, login for unauthenticated */}
+            <Route path="*" element={<Navigate to="/" replace />} />
          </Routes>
-      </Layout>
+      </AuthProvider>
    );
 };
 

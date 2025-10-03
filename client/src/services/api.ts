@@ -12,6 +12,9 @@ import {
    Reservation,
    Ingredient,
    Feedback,
+   RefreshTokenResponse,
+   SessionInfo,
+   CloseAccountRequest,
 } from "../types";
 
 // Configuração base do axios
@@ -50,14 +53,39 @@ const api = axios.create({
    headers: {
       "Content-Type": "application/json",
    },
+   withCredentials: true, // Enable cookies for httpOnly refresh tokens
 });
 
-// Interceptor para adicionar token
+// Token storage for interceptors
+let currentAccessToken: string | null = null;
+let isRefreshing = false;
+let failedQueue: Array<{ resolve: Function; reject: Function }> = [];
+
+const processQueue = (error: any, token: string | null = null) => {
+   failedQueue.forEach((prom) => {
+      if (error) {
+         prom.reject(error);
+      } else {
+         prom.resolve(token);
+      }
+   });
+
+   failedQueue = [];
+};
+
+// Function to set access token from AuthContext
+export const setAccessToken = (token: string | null) => {
+   currentAccessToken = token;
+};
+
+// Function to get current access token
+export const getAccessToken = () => currentAccessToken;
+
+// Request interceptor to add access token
 api.interceptors.request.use(
    (config) => {
-      const token = localStorage.getItem("token");
-      if (token) {
-         config.headers.Authorization = `Bearer ${token}`;
+      if (currentAccessToken) {
+         config.headers.Authorization = `Bearer ${currentAccessToken}`;
       }
       return config;
    },
@@ -66,14 +94,98 @@ api.interceptors.request.use(
    }
 );
 
-// Interceptor para lidar com respostas
+// Response interceptor for automatic token refresh
 api.interceptors.response.use(
    (response) => response,
-   (error) => {
+   async (error) => {
+      const originalRequest = error.config;
+
+      // Add detailed logging for debugging
       if (error.response?.status === 401) {
-         localStorage.removeItem("token");
-         window.location.href = "/login";
+         console.log("[AUTH] 401 Unauthorized error details:", {
+            url: originalRequest?.url,
+            method: originalRequest?.method,
+            withCredentials: originalRequest?.withCredentials,
+            headers: originalRequest?.headers,
+            responseData: error.response?.data,
+            cookies: document.cookie,
+            isRetry: originalRequest._retry
+         });
       }
+
+      if (error.response?.status === 401 && !originalRequest._retry && !originalRequest.url?.includes('/auth/refresh')) {
+         if (isRefreshing) {
+            // If already refreshing, queue the request
+            console.log("[AUTH] Queueing request while refresh in progress");
+            return new Promise((resolve, reject) => {
+               failedQueue.push({ resolve, reject });
+            })
+               .then((token) => {
+                  originalRequest.headers.Authorization = `Bearer ${token}`;
+                  return api(originalRequest);
+               })
+               .catch((err) => {
+                  return Promise.reject(err);
+               });
+         }
+
+         originalRequest._retry = true;
+         isRefreshing = true;
+
+         try {
+            console.log("[AUTH] Attempting token refresh...");
+
+            // Create a fresh axios instance for refresh to avoid interceptor recursion
+            const refreshInstance = axios.create({
+               baseURL: API_BASE_URL,
+               headers: {
+                  "Content-Type": "application/json",
+               },
+               withCredentials: true, // Critical: ensure cookies are sent
+               timeout: 10000 // 10 second timeout for refresh
+            });
+
+            const response = await refreshInstance.post("/auth/refresh");
+            const { token } = response.data;
+
+            console.log("[AUTH] Token refresh successful");
+            currentAccessToken = token;
+            processQueue(null, token);
+
+            // Retry the original request
+            originalRequest.headers.Authorization = `Bearer ${token}`;
+            return api(originalRequest);
+         } catch (refreshError: unknown) {
+            const isAxiosError = (err: unknown): err is { response?: { status?: number; data?: any }; message?: string } => {
+               return typeof err === 'object' && err !== null && ('response' in err || 'message' in err);
+            };
+
+            console.error("[AUTH] Token refresh failed:", {
+               status: isAxiosError(refreshError) ? refreshError.response?.status : undefined,
+               data: isAxiosError(refreshError) ? refreshError.response?.data : undefined,
+               message: isAxiosError(refreshError) ? refreshError.message : String(refreshError),
+               cookies: document.cookie
+            });
+
+            processQueue(refreshError, null);
+            currentAccessToken = null;
+
+            // Dispatch logout event
+            window.dispatchEvent(new CustomEvent("auth-logout", {
+               detail: {
+                  reason: "token_refresh_failed",
+                  error: isAxiosError(refreshError)
+                     ? (refreshError.response?.data || refreshError.message)
+                     : String(refreshError)
+               }
+            }));
+
+            return Promise.reject(refreshError);
+         } finally {
+            isRefreshing = false;
+         }
+      }
+
       return Promise.reject(error);
    }
 );
@@ -81,8 +193,25 @@ api.interceptors.response.use(
 // Auth API
 export const authAPI = {
    login: async (credentials: LoginRequest): Promise<LoginResponse> => {
-      const response: AxiosResponse<LoginResponse> = await api.post("/auth/login", credentials);
-      return response.data;
+      const response: AxiosResponse<{
+         accessToken: string;
+         expiresAt: string;
+         user: User;
+         session: { expiresAt: string };
+      }> = await api.post("/auth/login", credentials);
+
+      const backendData = response.data;
+      currentAccessToken = backendData.accessToken;
+
+      // Map backend response to frontend expected structure
+      const mappedResponse: LoginResponse = {
+         token: backendData.accessToken,
+         expiresAt: backendData.expiresAt,
+         refreshExpiresAt: backendData.session.expiresAt,
+         user: backendData.user
+      };
+
+      return mappedResponse;
    },
 
    register: async (userData: Omit<User, "id" | "createdAt" | "active"> & { password: string }): Promise<User> => {
@@ -91,8 +220,53 @@ export const authAPI = {
    },
 
    getCurrentUser: async (): Promise<User> => {
-      const response: AxiosResponse<User> = await api.get("/auth/me");
+      const response: AxiosResponse<{ user: User; security: any }> = await api.get("/auth/me");
+      return response.data.user;
+   },
+
+   refreshToken: async (): Promise<RefreshTokenResponse> => {
+      console.log("[AUTH] Manual refresh token call, cookies:", document.cookie);
+
+      // Use a separate instance to avoid interceptor issues
+      const refreshInstance = axios.create({
+         baseURL: API_BASE_URL,
+         headers: {
+            "Content-Type": "application/json",
+         },
+         withCredentials: true,
+         timeout: 10000
+      });
+
+      const response: AxiosResponse<RefreshTokenResponse> = await refreshInstance.post("/auth/refresh");
+      const { token } = response.data;
+      console.log("[AUTH] Manual refresh successful");
+      currentAccessToken = token;
       return response.data;
+   },
+
+   logout: async (): Promise<void> => {
+      try {
+         await api.post("/auth/logout");
+      } finally {
+         currentAccessToken = null;
+      }
+   },
+
+   logoutAll: async (): Promise<void> => {
+      try {
+         await api.post("/auth/logout-all");
+      } finally {
+         currentAccessToken = null;
+      }
+   },
+
+   getSessions: async (): Promise<SessionInfo[]> => {
+      const response: AxiosResponse<SessionInfo[]> = await api.get("/auth/sessions");
+      return response.data;
+   },
+
+   revokeSession: async (sessionId: string): Promise<void> => {
+      await api.delete(`/auth/sessions/${sessionId}`);
    },
 };
 
@@ -159,23 +333,39 @@ export const ordersAPI = {
       const response: AxiosResponse<any> = await api.put(`/orders/${orderId}/item/${itemId}/status`, data);
       return response.data;
    },
+
+   // Get orders by table for account closing
+   getOrdersByTable: async (tableId: string): Promise<Order[]> => {
+      const response: AxiosResponse<Order[]> = await api.get(`/orders`, { params: { tableId } });
+      return response.data;
+   },
+
+   // Close account for a table
+   closeAccount: async (data: { tableId: string; paymentMethod: string; serviceChargeRate?: number; taxRate?: number; notes?: string }): Promise<any> => {
+      const response: AxiosResponse<any> = await api.post(`/orders/close-account`, data);
+      return response.data;
+   },
 };
 
 // Tables API
 export const tablesAPI = {
    getTables: async (): Promise<Table[]> => {
-      const response: AxiosResponse<Table[]> = await api.get("/tables");
-      return response.data;
+      const response = await api.get("/tables");
+      // A API retorna um objeto com { data, pagination, filters }
+      // Extrair apenas os dados das mesas
+      return response.data.data || [];
    },
 
    createTable: async (table: Omit<Table, "id" | "qrCode">): Promise<Table> => {
-      const response: AxiosResponse<Table> = await api.post("/tables", table);
-      return response.data;
+      const response = await api.post("/tables", table);
+      // A API retorna { message, data }
+      return response.data.data || response.data;
    },
 
    updateTableStatus: async (id: string, status: Table["status"], capacity: number): Promise<Table> => {
-      const response: AxiosResponse<Table> = await api.put(`/tables/${id}/status`, { status, capacity });
-      return response.data;
+      const response = await api.put(`/tables/${id}/status`, { status, capacity });
+      // A API retorna { message, data }
+      return response.data.data || response.data;
    },
 
    getTableQR: async (number: number): Promise<{ qrCode: string }> => {
@@ -297,4 +487,11 @@ export const usersAPI = {
    },
 };
 
+// Export the configured api instance
 export default api;
+
+// Initialize token on module load if available
+// This will be set by the AuthContext when tokens are available
+export const initializeToken = (token: string | null) => {
+   currentAccessToken = token;
+};

@@ -6,6 +6,7 @@ import tablesReducer from "./slices/tablesSlice";
 import reservationsReducer from "./slices/reservationsSlice";
 import inventoryReducer from "./slices/inventorySlice";
 import feedbackReducer from "./slices/feedbackSlice";
+import cartReducer from "./slices/cartSlice";
 
 export const store = configureStore({
    reducer: {
@@ -16,6 +17,7 @@ export const store = configureStore({
       reservations: reservationsReducer,
       inventory: inventoryReducer,
       feedback: feedbackReducer,
+      cart: cartReducer,
    },
    middleware: (getDefaultMiddleware) =>
       getDefaultMiddleware({

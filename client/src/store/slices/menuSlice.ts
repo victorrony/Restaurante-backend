@@ -59,6 +59,18 @@ export const updateMenuItem = createAsyncThunk(
    }
 );
 
+export const deleteMenuItem = createAsyncThunk(
+   "menu/deleteMenuItem",
+   async (id: string, { rejectWithValue }) => {
+      try {
+         await menuAPI.deleteMenuItem(id);
+         return id;
+      } catch (error: any) {
+         return rejectWithValue(error.response?.data?.message || "Erro ao remover item");
+      }
+   }
+);
+
 const menuSlice = createSlice({
    name: "menu",
    initialState,
@@ -96,6 +108,10 @@ const menuSlice = createSlice({
             if (index !== -1) {
                state.items[index] = action.payload;
             }
+         })
+         // Delete menu item
+         .addCase(deleteMenuItem.fulfilled, (state, action: PayloadAction<string>) => {
+            state.items = state.items.filter((item) => item.id !== action.payload);
          });
    },
 });

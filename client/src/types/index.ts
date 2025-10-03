@@ -6,14 +6,19 @@ export interface User {
    role: "ADMIN" | "RECEPCIONISTA" | "COZINHEIRA";
    active: boolean;
    createdAt: string;
+   lastLoginAt?: string;
+   failedLoginAttempts?: number;
+   lockedUntil?: Date | null;
+   passwordChangedAt?: Date | null;
 }
 
 export interface AuthState {
    isAuthenticated: boolean;
    user: User | null;
-   token: string | null;
    loading: boolean;
    error: string | null;
+   sessionExpiry: string | null;
+   refreshTokenExpiry: string | null;
 }
 
 export interface MenuItem {
@@ -129,6 +134,8 @@ export interface LoginRequest {
 export interface LoginResponse {
    token: string;
    user: User;
+   expiresAt: string;
+   refreshExpiresAt: string;
 }
 
 export interface CreateOrderRequest {
@@ -144,4 +151,113 @@ export interface CreateOrderRequest {
 
 export interface UpdateOrderStatusRequest {
    status: "PENDENTE" | "EM_PREPARACAO" | "PRONTO" | "SERVIDO" | "CANCELADO";
+}
+
+export interface RefreshTokenResponse {
+   token: string;
+   expiresAt: string;
+}
+
+export interface SessionInfo {
+   id: string;
+   device: string;
+   ipAddress: string;
+   lastActivity: string;
+   current: boolean;
+}
+
+export interface ForgotPasswordRequest {
+   email: string;
+}
+
+export interface ForgotPasswordResponse {
+   message: string;
+   success: boolean;
+}
+
+export interface ResetPasswordRequest {
+   token: string;
+   newPassword: string;
+   confirmPassword: string;
+}
+
+export interface ResetPasswordResponse {
+   message: string;
+   success: boolean;
+}
+
+export interface PasswordStrength {
+   score: number;
+   label: string;
+   color: string;
+   hasMinLength: boolean;
+   hasUppercase: boolean;
+   hasLowercase: boolean;
+   hasNumber: boolean;
+   hasSpecialChar: boolean;
+}
+
+export interface AuthContextType {
+   isAuthenticated: boolean;
+   user: User | null;
+   token: string | null;
+   login: (credentials: LoginRequest) => Promise<void>;
+   logout: () => Promise<void>;
+   logoutAll: () => Promise<void>;
+   refreshToken: () => Promise<boolean>;
+   loading: boolean;
+   error: string | null;
+   sessionExpiry: string | null;
+   clearError: () => void;
+   initialCheckComplete: boolean;
+}
+
+export interface TableAccount {
+   table: Table;
+   orders: Order[];
+   totalAmount: number;
+   totalItems: number;
+   isReadyToClose: boolean;
+}
+
+export interface AccountSummary {
+   subtotal: number;
+   serviceCharge: number;
+   tax: number;
+   totalAmount: number;
+   itemCount: number;
+}
+
+export interface PaymentMethod {
+   id: string;
+   name: string;
+   icon: string;
+   description?: string;
+}
+
+export interface CloseAccountRequest {
+   tableId: string;
+   paymentMethod: string;
+   serviceChargeRate?: number;
+   taxRate?: number;
+   notes?: string;
+}
+
+export interface Receipt {
+   id: string;
+   tableNumber: number;
+   orderIds: string[];
+   items: {
+      name: string;
+      quantity: number;
+      unitPrice: number;
+      totalPrice: number;
+   }[];
+   subtotal: number;
+   serviceCharge: number;
+   tax: number;
+   totalAmount: number;
+   paymentMethod: string;
+   closedAt: string;
+   closedBy: string;
 }

@@ -31,11 +31,11 @@ import {
    Settings,
    Logout,
    Notifications,
+   Security,
 } from "@mui/icons-material";
-import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useLocation } from "react-router-dom";
-import { RootState } from "../../store/store";
-import { logout } from "../../store/slices/authSlice";
+import { useAuth } from "../../contexts/AuthContext";
+import SessionManager from "../SessionManager/SessionManager";
 
 interface LayoutProps {
    children: React.ReactNode;
@@ -44,10 +44,10 @@ interface LayoutProps {
 const Layout: React.FC<LayoutProps> = ({ children }) => {
    const [drawerOpen, setDrawerOpen] = useState(false);
    const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
-   const dispatch = useDispatch();
+   const [sessionManagerOpen, setSessionManagerOpen] = useState(false);
    const navigate = useNavigate();
    const location = useLocation();
-   const { user, isAuthenticated } = useSelector((state: RootState) => state.auth);
+   const { user, isAuthenticated, logout } = useAuth();
 
    const menuItems = useMemo(
       () => [
@@ -93,8 +93,13 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       setAnchorEl(null);
    };
 
-   const handleLogout = () => {
-      dispatch(logout());
+   const handleLogout = async () => {
+      await logout();
+      setAnchorEl(null);
+   };
+
+   const handleSessionManager = () => {
+      setSessionManagerOpen(true);
       setAnchorEl(null);
    };
 
@@ -206,12 +211,19 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
          </Drawer>
 
          <Menu anchorEl={anchorEl} open={Boolean(anchorEl)} onClose={handleProfileMenuClose}>
-            <MenuItem onClick={() => navigate("/settings")}>
+            <MenuItem onClick={() => { navigate("/settings"); handleProfileMenuClose(); }}>
                <ListItemIcon>
                   <Settings fontSize="small" />
                </ListItemIcon>
                Configurações
             </MenuItem>
+            <MenuItem onClick={handleSessionManager}>
+               <ListItemIcon>
+                  <Security fontSize="small" />
+               </ListItemIcon>
+               Gerenciar Sessões
+            </MenuItem>
+            <Divider />
             <MenuItem onClick={handleLogout}>
                <ListItemIcon>
                   <Logout fontSize="small" />
@@ -219,6 +231,11 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                Sair
             </MenuItem>
          </Menu>
+
+         <SessionManager
+            open={sessionManagerOpen}
+            onClose={() => setSessionManagerOpen(false)}
+         />
 
          <Box
             component="main"

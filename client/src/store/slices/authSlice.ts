@@ -1,29 +1,41 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
-import { AuthState, LoginRequest, LoginResponse, User } from "../../types";
+import { AuthState, LoginRequest, LoginResponse, User, RefreshTokenResponse } from "../../types";
 import { authAPI } from "../../services/api";
 
-const storedToken = localStorage.getItem("token");
-let storedUser: User | null = null;
-try {
-   const raw = localStorage.getItem("user");
-   if (raw) storedUser = JSON.parse(raw);
-} catch {}
+// Secure initial state - no localStorage usage
 const initialState: AuthState = {
-   isAuthenticated: !!storedToken,
-   user: storedUser,
-   token: storedToken,
+   isAuthenticated: false,
+   user: null,
    loading: false,
    error: null,
+   sessionExpiry: null,
+   refreshTokenExpiry: null,
 };
 
 // Async thunks
 export const login = createAsyncThunk("auth/login", async (credentials: LoginRequest, { rejectWithValue }) => {
    try {
       const response = await authAPI.login(credentials);
-      localStorage.setItem("token", response.token);
       return response;
    } catch (error: any) {
       return rejectWithValue(error.response?.data?.message || "Erro no login");
+   }
+});
+
+export const refreshToken = createAsyncThunk("auth/refreshToken", async (_, { rejectWithValue }) => {
+   try {
+      const response = await authAPI.refreshToken();
+      return response;
+   } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || "Erro ao renovar token");
+   }
+});
+
+export const logoutAll = createAsyncThunk("auth/logoutAll", async (_, { rejectWithValue }) => {
+   try {
+      await authAPI.logoutAll();
+   } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || "Erro ao fazer logout de todas as sessões");
    }
 });
 
@@ -55,18 +67,20 @@ const authSlice = createSlice({
       logout: (state) => {
          state.isAuthenticated = false;
          state.user = null;
-         state.token = null;
+         state.loading = false; // Ensure loading is always cleared on logout
          state.error = null;
-         localStorage.removeItem("token");
-         localStorage.removeItem("user");
+         state.sessionExpiry = null;
+         state.refreshTokenExpiry = null;
       },
       clearError: (state) => {
          state.error = null;
       },
-      setToken: (state, action: PayloadAction<string>) => {
-         state.token = action.payload;
-         state.isAuthenticated = true;
-         localStorage.setItem("token", action.payload);
+      setTokenExpiry: (state, action: PayloadAction<{ sessionExpiry: string; refreshTokenExpiry: string }>) => {
+         state.sessionExpiry = action.payload.sessionExpiry;
+         state.refreshTokenExpiry = action.payload.refreshTokenExpiry;
+      },
+      updateSessionExpiry: (state, action: PayloadAction<string>) => {
+         state.sessionExpiry = action.payload;
       },
    },
    extraReducers: (builder) => {
@@ -80,11 +94,9 @@ const authSlice = createSlice({
             state.loading = false;
             state.isAuthenticated = true;
             state.user = action.payload.user;
-            state.token = action.payload.token;
             state.error = null;
-            try {
-               localStorage.setItem("user", JSON.stringify(action.payload.user));
-            } catch {}
+            state.sessionExpiry = action.payload.expiresAt;
+            state.refreshTokenExpiry = action.payload.refreshExpiresAt;
          })
          .addCase(login.rejected, (state, action) => {
             state.loading = false;
@@ -98,17 +110,13 @@ const authSlice = createSlice({
             state.loading = false;
             state.isAuthenticated = true;
             state.user = action.payload;
-            try {
-               localStorage.setItem("user", JSON.stringify(action.payload));
-            } catch {}
          })
          .addCase(getCurrentUser.rejected, (state) => {
             state.loading = false;
             state.isAuthenticated = false;
             state.user = null;
-            state.token = null;
-            localStorage.removeItem("token");
-            localStorage.removeItem("user");
+            state.sessionExpiry = null;
+            state.refreshTokenExpiry = null;
          })
          // Register
          .addCase(register.pending, (state) => {
@@ -122,9 +130,38 @@ const authSlice = createSlice({
          .addCase(register.rejected, (state, action) => {
             state.loading = false;
             state.error = action.payload as string;
+         })
+         // Refresh Token
+         .addCase(refreshToken.pending, (state) => {
+            // Don't set loading for refresh token to avoid UI interruption
+         })
+         .addCase(refreshToken.fulfilled, (state, action: PayloadAction<RefreshTokenResponse>) => {
+            state.sessionExpiry = action.payload.expiresAt;
+            state.isAuthenticated = true;
+         })
+         .addCase(refreshToken.rejected, (state) => {
+            state.isAuthenticated = false;
+            state.user = null;
+            state.sessionExpiry = null;
+            state.refreshTokenExpiry = null;
+         })
+         // Logout All
+         .addCase(logoutAll.pending, (state) => {
+            state.loading = true;
+         })
+         .addCase(logoutAll.fulfilled, (state) => {
+            state.loading = false;
+            state.isAuthenticated = false;
+            state.user = null;
+            state.sessionExpiry = null;
+            state.refreshTokenExpiry = null;
+         })
+         .addCase(logoutAll.rejected, (state, action) => {
+            state.loading = false;
+            state.error = action.payload as string;
          });
    },
 });
 
-export const { logout, clearError, setToken } = authSlice.actions;
+export const { logout, clearError, setTokenExpiry, updateSessionExpiry } = authSlice.actions;
 export default authSlice.reducer;
